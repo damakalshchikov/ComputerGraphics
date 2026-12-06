@@ -1,333 +1,297 @@
-// Подключаем необходимые библиотеки для работы, объявляем прототип оконной функции WndProc и задаём имя класса окна WinName
-#ifndef UNICODE
-#define UNICODE
-#endif
-#ifndef _UNICODE
-#define _UNICODE
-#endif
-#define NOMINMAX
 #include <windows.h>
 #include <tchar.h>
 #include <fstream>
 #include <string>
 #include <vector>
-#include <cmath>
+
 LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
 TCHAR WinName[] = _T("MainFrame");
-// Функции записи и чтения образов
-// Запись фрагмента изображения по номеру (k)
-void SaveHDCToFile(HDC hdc, int k, int width, int height, const char *filename)
+
+constexpr int SIZE_X = 160, SIZE_Y = 160, SIZE_Z = 80;
+constexpr int Xmin = -6, Xmax = 6, Ymin = -6, Ymax = 6, Zmin = -1, Zmax = 11;
+constexpr double hx = double(Xmax - Xmin) / SIZE_X;
+constexpr double hy = double(Ymax - Ymin) / SIZE_Y;
+constexpr double hz = double(Zmax - Zmin) / SIZE_Z;
+constexpr int IMAGE_COUNT = 5, ROW_COUNT = 4;
+constexpr int PREVIEW_SIZE = 140;
+constexpr int STRIDE = (3 * SIZE_X + 3) & ~3;
+constexpr DWORD PALETTE = 16777215;
+constexpr int META_OFFSET = 1 << 23;
+constexpr char OUT_DIR[] = "IMAGES_80";
+
+double RAnd(double a, double b)
 {
-    // Создаем контекст устройства в памяти
-    HDC memDC = CreateCompatibleDC(hdc);
-    HBITMAP hBitmap = CreateCompatibleBitmap(hdc, width, height);
-    HBITMAP hOldBitmap = (HBITMAP)SelectObject(memDC, hBitmap);
-    // Копируем изображение из hdc в memDC
-    BitBlt(memDC, 0, 0, width, height, hdc, k * width, 0, SRCCOPY);
-    // Получаем информацию о битмапе
-    BITMAP bmp;
-    GetObject(hBitmap, sizeof(BITMAP), &bmp);
-    BITMAPINFOHEADER bi{};
-    bi.biSize = sizeof(BITMAPINFOHEADER);
-    bi.biWidth = width;
-    bi.biHeight = -height; // Отрицательное значение для верхнего левого угла
-    bi.biPlanes = 1;
-    bi.biBitCount = 32; // 32 бита на пиксель
-    bi.biCompression = BI_RGB;
-    bi.biSizeImage = 0;
-    bi.biXPelsPerMeter = 0;
-    bi.biYPelsPerMeter = 0;
-    bi.biClrUsed = 0;
-    bi.biClrImportant = 0;
-    // Выделяем память для пикселей
-    std::vector<BYTE> pixels(width * height * 4);
-    // Получаем пиксели
-    SelectObject(memDC, hOldBitmap); // GetDIBits требует невыбранный bitmap
-    GetDIBits(memDC, hBitmap, 0, height, &pixels[0], (BITMAPINFO *)&bi, DIB_RGB_COLORS);
-    // Создаем заголовок BMP файла
-    BITMAPFILEHEADER bf{};
-    bf.bfType = 0x4D42; // "BM"
-    bf.bfSize = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER) + pixels.size();
-    bf.bfReserved1 = 0;
-    bf.bfReserved2 = 0;
-    bf.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
-    // Сохраняем в файл
-    std::ofstream file(filename, std::ios::binary);
-    if (file)
-    {
-        file.write((char *)&bf, sizeof(BITMAPFILEHEADER));
-        file.write((char *)&bi, sizeof(BITMAPINFOHEADER));
-        file.write((char *)&pixels[0], pixels.size());
-        file.close();
-    }
-    // Освобождаем ресурсы
-    SelectObject(memDC, hOldBitmap);
-    DeleteObject(hBitmap);
-    DeleteDC(memDC);
+    return a + b - __builtin_sqrt(a * a + b * b);
 }
-// Чтение образа из файла и вывод на экран
-bool LoadBMPToHDC(const char *filename, HDC hdc)
+
+double ROr(double a, double b)
 {
-    // Открываем файл
-    std::ifstream file(filename, std::ios::binary);
-    if (!file)
-    {
-        return false;
-    }
-    // Читаем заголовок BMP файла
+    return a + b + __builtin_sqrt(a * a + b * b);
+}
+
+double Pawn(double x, double y, double z)
+{
+    const double r2 = x * x + y * y;
+    const double r = __builtin_sqrt(r2);
+    const double head = 1.0 - r2 - (z - 7.0) * (z - 7.0);
+    const double collar = 2.0 - r2 - 9.0 * (z - 6.0) * (z - 6.0);
+
+    const double paraboloid = (7.0 / 16.0) * (r - 4.0) * (r - 4.0) - z;
+    const double body = RAnd(RAnd(paraboloid, 4.0 - r), (z - 7.0 / 16.0) * (7.0 - z));
+    const double base = RAnd(9.0 - r2, z * (0.8 - z));
+
+    return 4.0 * ROr(ROr(base, body), ROr(collar, head));
+}
+
+void Normal5(double x, double y, double z, double u, double n[IMAGE_COUNT])
+{
+    const double a = (Pawn(x + hx, y, z) - u) / hx;
+    const double b = (Pawn(x, y + hy, z) - u) / hy;
+    const double c = (Pawn(x, y, z + hz) - u) / hz;
+    const double d = u - a * x - b * y - c * z;
+    const double len = __builtin_sqrt(a * a + b * b + c * c + 1.0 + d * d);
+    n[0] = -a / len;
+    n[1] = -b / len;
+    n[2] = -c / len;
+    n[3] = 1.0 / len;
+    n[4] = -d / len;
+}
+
+std::string LayerFileName(int layer, int image)
+{
+    return std::string(OUT_DIR) + "\\" + std::to_string(layer) +
+           " (M" + std::to_string(image) + ").BMP";
+}
+
+void SetBMPPixel(std::vector<BYTE> &pixels, int x, int row, DWORD color)
+{
+    const int offset = (SIZE_Y - 1 - row) * STRIDE + 3 * x;
+    pixels[offset] = static_cast<BYTE>(color >> 16);
+    pixels[offset + 1] = static_cast<BYTE>(color >> 8);
+    pixels[offset + 2] = static_cast<BYTE>(color);
+}
+
+bool SaveBMP(const std::string &filename, const std::vector<BYTE> &pixels)
+{
     BITMAPFILEHEADER bf{};
-    file.read((char *)&bf, sizeof(BITMAPFILEHEADER));
-    if (bf.bfType != 0x4D42)
-    { // Проверяем, что это BMP файл
-        return false;
-    }
-    // Читаем информацию о битмапе
     BITMAPINFOHEADER bi{};
-    file.read((char *)&bi, sizeof(BITMAPINFOHEADER));
-    // Проверяем, что битмап имеет формат, который мы можем обработать
-    if (bi.biBitCount != 24 && bi.biBitCount != 32)
-    {
+    bf.bfType = 0x4D42;
+    bf.bfOffBits = sizeof(bf) + sizeof(bi);
+    bf.bfSize = bf.bfOffBits + static_cast<DWORD>(pixels.size());
+    bi.biSize = sizeof(bi);
+    bi.biWidth = SIZE_X;
+    bi.biHeight = SIZE_Y;
+    bi.biPlanes = 1;
+    bi.biBitCount = 24;
+    bi.biCompression = BI_RGB;
+    bi.biSizeImage = static_cast<DWORD>(pixels.size());
+
+    std::ofstream file(filename, std::ios::binary);
+    file.write(reinterpret_cast<const char *>(&bf), sizeof(bf));
+    file.write(reinterpret_cast<const char *>(&bi), sizeof(bi));
+    file.write(reinterpret_cast<const char *>(pixels.data()), pixels.size());
+    file.close();
+    return bool(file);
+}
+
+bool GenerateImages()
+{
+    if (!CreateDirectoryA(OUT_DIR, nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
         return false;
+
+    double umin = Pawn(Xmin, Ymin, Zmin), umax = umin;
+    for (int k = 0; k < SIZE_Z; ++k)
+        for (int j = 0; j < SIZE_Y; ++j)
+            for (int i = 0; i < SIZE_X; ++i)
+            {
+                const double u = Pawn(Xmin + i * hx, Ymin + j * hy, Zmin + k * hz);
+                if (u < umin)
+                    umin = u;
+                if (u > umax)
+                    umax = u;
+            }
+
+    const int meta[] = {SIZE_Z, Xmin, Xmax, Ymin, Ymax, Zmin, Zmax, int(umin), int(umax)};
+    std::vector<BYTE> pixels[IMAGE_COUNT];
+    for (auto &image : pixels)
+        image.resize(STRIDE * SIZE_Y);
+
+    for (int k = 0; k < SIZE_Z; ++k)
+    {
+        const double z = Zmin + k * hz;
+        for (int row = 0; row < SIZE_Y; ++row)
+            for (int i = 0; i < SIZE_X; ++i)
+            {
+                const double x = Xmin + i * hx;
+                const double y = Ymin + (SIZE_Y - 1 - row) * hy;
+                double n[IMAGE_COUNT];
+                Normal5(x, y, z, Pawn(x, y, z), n);
+                for (int m = 0; m < IMAGE_COUNT; ++m)
+                {
+                    const DWORD color = static_cast<DWORD>((1.0 + n[m]) * PALETTE / 2.0 + 0.5);
+                    SetBMPPixel(pixels[m], i, row, color);
+                }
+            }
+
+        for (int m = 0; m < IMAGE_COUNT; ++m)
+        {
+            for (int i = 0; i < 9; ++i)
+                SetBMPPixel(pixels[m], i, 0, meta[i] + META_OFFSET);
+            if (!SaveBMP(LayerFileName(k + 1, m + 1), pixels[m]))
+                return false;
+        }
     }
-    // Вычисляем размер изображения
-    int width = bi.biWidth;
-    int height = abs(bi.biHeight);
-    int bitCount = bi.biBitCount;
-    int rowSize = ((width * bitCount + 31) / 32) * 4; // Размер строки в байтах
-    int imageSize = rowSize * height;
-    // Выделяем память для пикселей
-    std::vector<BYTE> pixels(imageSize);
-    // Пропускаем заголовок и читаем пиксели
-    file.seekg(bf.bfOffBits, std::ios::beg);
-    file.read((char *)&pixels[0], imageSize);
-    // Создаем контекст устройства в памяти
-    HDC memDC = CreateCompatibleDC(hdc);
-    HBITMAP hBitmap = CreateCompatibleBitmap(hdc, width, height);
-    HBITMAP hOldBitmap = (HBITMAP)SelectObject(memDC, hBitmap);
-    // Устанавливаем информацию о битмапе
-    BITMAPINFO bmi{};
-    bmi.bmiHeader = bi;
-    bmi.bmiColors[0].rgbBlue = 0;
-    bmi.bmiColors[0].rgbGreen = 0;
-    bmi.bmiColors[0].rgbRed = 0;
-    bmi.bmiColors[0].rgbReserved = 0;
-    // Устанавливаем пиксели в битмап
-    SelectObject(memDC, hOldBitmap);
-    SetDIBits(memDC, hBitmap, 0, height, &pixels[0], &bmi, DIB_RGB_COLORS);
-    SelectObject(memDC, hBitmap);
-    // Определение номера изображения
-    std::string firstChar(1, filename[0]);
-    int k = std::stoi(firstChar);
-    // Копируем битмап в hdc
-    BitBlt(hdc, ((k - 1) % 3) * width, ((k - 1) / 3) * height,
-           width, height, memDC, 0, 0, SRCCOPY);
-    // Освобождаем ресурсы
-    SelectObject(memDC, hOldBitmap);
-    DeleteObject(hBitmap);
-    DeleteDC(memDC);
     return true;
 }
-// Главная функция приложения
-int APIENTRY WinMain(HINSTANCE This, HINSTANCE, LPSTR,
-                     int mode)
+
+bool LoadBMPToHDC(const std::string &filename, HDC hdc, int x, int y)
 {
-    HWND hWnd;     // Дескриптор главного окна программы
-    MSG msg{};     // Структура для хранения сообщений
-    WNDCLASS wc{}; // Класс окна
-    // Определение класса окна
-    wc.hInstance = This;
-    wc.lpszClassName = WinName;                 // Имя класса окна
-    wc.lpfnWndProc = WndProc;                   // Функция окна
-    wc.style = CS_HREDRAW | CS_VREDRAW;         // Стиль окна
-    wc.hIcon = LoadIcon(NULL, IDI_APPLICATION); // Стандартная иконка
-    wc.hCursor = LoadCursor(NULL, IDC_ARROW);   // Стандартный курсор
-    wc.lpszMenuName = NULL;                     // Нет меню
-    wc.cbClsExtra = 0;                          // Нет дополнительных данных класса
-    wc.cbWndExtra = 0;                          // Нет дополнительных данных окна
-    // Заполнение окна белым цветом
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); // установка цвета фона
-    if (!RegisterClass(&wc))
-        return 0; // Регистрация класса окна
-    RECT rect{0, 0, 960, 640};
-    AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-    // Создание окна
-    hWnd = CreateWindow(WinName,                   // Имя класса окна
-                        _T("Работа с М-образами"), // Заголовок окна
-                        WS_OVERLAPPEDWINDOW,       // Стиль окна
-                        CW_USEDEFAULT,             // X
-                        CW_USEDEFAULT,             // Y
-                        rect.right - rect.left,    // Width
-                        rect.bottom - rect.top,    // Height
-                        HWND_DESKTOP,              // Дескриптор родительского окна
-                        NULL,                      // Нет меню
-                        This,                      // Дескриптор приложения
-                        NULL);                     // Дополнительной информации нет
-    ShowWindow(hWnd, mode);                        // Показать окно
-    // Цикл обработки сообщений
-    int status;
-    while ((status = GetMessage(&msg, NULL, 0, 0)) > 0) // цикл получения сообщений
+    HBITMAP hBitmap = static_cast<HBITMAP>(LoadImageA(
+        nullptr, filename.c_str(), IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE | LR_CREATEDIBSECTION));
+    if (!hBitmap)
+        return false;
+
+    HDC memDC = CreateCompatibleDC(hdc);
+    bool drawn = false;
+    if (memDC)
     {
-        TranslateMessage(&msg); // Функция трансляции кодов нажатой клавиши
-        DispatchMessage(&msg);  // Посылает сообщение функции WndProc()
+        HGDIOBJ hOldBitmap = SelectObject(memDC, hBitmap);
+        if (hOldBitmap)
+        {
+            drawn = StretchBlt(hdc, x, y, PREVIEW_SIZE, PREVIEW_SIZE,
+                               memDC, 0, 0, SIZE_X, SIZE_Y, SRCCOPY);
+            SelectObject(memDC, hOldBitmap);
+        }
+        DeleteDC(memDC);
     }
-    return status < 0 ? 1 : static_cast<int>(msg.wParam); // при положительном завершении программы в главную функцию возвращается "0"
+    DeleteObject(hBitmap);
+    return drawn;
 }
-// Обработка сообщений окна
+
+constexpr int MARGIN = 8, CELL_X = PREVIEW_SIZE + 8, CELL_Y = PREVIEW_SIZE + 23;
+
+int APIENTRY WinMain(HINSTANCE This, HINSTANCE, LPSTR, int mode)
+{
+    WNDCLASS wc{};
+    wc.hInstance = This;
+    wc.lpszClassName = WinName;
+    wc.lpfnWndProc = WndProc;
+    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
+    if (!RegisterClass(&wc))
+        return 1;
+
+    constexpr DWORD style = WS_OVERLAPPEDWINDOW;
+    RECT rect{0, 0, MARGIN + IMAGE_COUNT * CELL_X, MARGIN + ROW_COUNT * CELL_Y + 24};
+    if (!AdjustWindowRect(&rect, style, FALSE))
+        return 1;
+
+    HWND hWnd = CreateWindow(WinName, _T("М-образы шахматной пешки"),
+                             style, CW_USEDEFAULT, CW_USEDEFAULT,
+                             rect.right - rect.left, rect.bottom - rect.top,
+                             nullptr, nullptr, This, nullptr);
+    if (!hWnd)
+        return 1;
+    ShowWindow(hWnd, mode);
+
+    MSG msg{};
+    BOOL result;
+    while ((result = GetMessage(&msg, nullptr, 0, 0)) > 0)
+    {
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
+    }
+    return result < 0 ? 1 : static_cast<int>(msg.wParam);
+}
+
 LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
-    const int SIZE_X = 320, SIZE_Y = 320;
-    static HBITMAP hBitmap[5] = {};
-    static HDC hdcMem[5] = {};
-    static HGDIOBJ hOldBitmap[5] = {};
+    static int topLayer = SIZE_Z / 2;
+    constexpr int lastStart = SIZE_Z - ROW_COUNT + 1;
+
     switch (message)
     {
     case WM_CREATE:
+        if (!GenerateImages())
+        {
+            MessageBoxW(hWnd, L"Не удалось сохранить BMP в папку IMAGES_80.",
+                        L"Лабораторная работа № 3", MB_OK | MB_ICONERROR);
+            return -1;
+        }
+        return 0;
+
+    case WM_KEYDOWN:
     {
-        HDC hdc = GetDC(hWnd);
-        // Отрисовка bitmap'ов
-        for (int k = 0; k < 5; ++k)
+        int layer = topLayer;
+        switch (wParam)
         {
-            int width = k == 4 ? 2 * SIZE_X : SIZE_X;
-            hdcMem[k] = CreateCompatibleDC(hdc);
-            hBitmap[k] = CreateCompatibleBitmap(hdc, width, SIZE_Y);
-            if (!hdcMem[k] || !hBitmap[k])
-            {
-                for (int t = 0; t <= k; ++t)
-                {
-                    if (hOldBitmap[t])
-                        SelectObject(hdcMem[t], hOldBitmap[t]);
-                    if (hBitmap[t])
-                        DeleteObject(hBitmap[t]);
-                    if (hdcMem[t])
-                        DeleteDC(hdcMem[t]);
-                }
-                ReleaseDC(hWnd, hdc);
-                return -1;
-            }
-            hOldBitmap[k] = SelectObject(hdcMem[k], hBitmap[k]);
-            PatBlt(hdcMem[k], 0, 0, width, SIZE_Y, WHITENESS);
+        case VK_LEFT:
+            --layer;
+            break;
+        case VK_RIGHT:
+            ++layer;
+            break;
+        case VK_PRIOR:
+            layer -= ROW_COUNT;
+            break;
+        case VK_NEXT:
+            layer += ROW_COUNT;
+            break;
+        case VK_HOME:
+            layer = 1;
+            break;
+        case VK_END:
+            layer = lastStart;
+            break;
+        default:
+            return DefWindowProc(hWnd, message, wParam, lParam);
         }
-
-        for (int i = 0; i < SIZE_X; ++i)
-            for (int j = 0; j < SIZE_Y; ++j)
-            {
-                double x = -1.5 + (i + 0.5) * 3.0 / SIZE_X;
-                double y = 1.5 - (j + 0.5) * 3.0 / SIZE_Y;
-                double w1 = 1 - (x + 0.4) * (x + 0.4) - y * y;
-                double w2 = 0.25 - (x - 0.6) * (x - 0.6) - y * y;
-                double d = std::sqrt(w1 * w1 + w2 * w2);
-                double w = w1 + w2 - d;
-                if (d < 1e-12)
-                    d = 1e-12;
-                double wx = -2 * (x + 0.4) - 2 * (x - 0.6) - (w1 * (-2 * (x + 0.4)) + w2 * (-2 * (x - 0.6))) / d;
-                double wy = -4 * y - (w1 * (-2 * y) + w2 * (-2 * y)) / d;
-                double n[4] = {-wx, -wy, 1, x * wx + y * wy - w};
-                double length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2] + n[3] * n[3]);
-                for (int k = 0; k < 4; ++k)
-                {
-                    int gray = static_cast<int>(127.5 * (1 + n[k] / length));
-                    SetPixel(hdcMem[k], i, j, RGB(gray, gray, gray));
-                }
-            }
-        // Объединяем последние две bitmap, чтобы отобразить пересечение и подписи
-        for (int i = 0; i < 2 * SIZE_X; ++i)
-            for (int j = 0; j < SIZE_Y; ++j)
-            {
-                double x = -3 + (i + 0.5) * 6.0 / (2 * SIZE_X);
-                double y = 1.5 - (j + 0.5) * 3.0 / SIZE_Y;
-                double w1 = 1 - (x + 0.4) * (x + 0.4) - y * y;
-                double w2 = 0.25 - (x - 0.6) * (x - 0.6) - y * y;
-                double w = w1 + w2 - std::sqrt(w1 * w1 + w2 * w2);
-                double t = 1 + w / 5;
-                if (t < 0)
-                    t = 0;
-                if (t > 1)
-                    t = 1;
-                COLORREF color = w >= 0 ? RGB(255, 255, 255) : RGB(0, 0, int(255 * t));
-                SetPixel(hdcMem[4], i, j, color);
-            }
-        // Расчёт площади
-        double area1 = 0, area2 = 0, areaIntersection = 0;
-        const int N = 2000;
-        double h = 3.0 / N;
-        for (int i = 0; i < N; ++i)
-            for (int j = 0; j < N; ++j)
-            {
-                double x = -1.5 + (i + 0.5) * h;
-                double y = -1.5 + (j + 0.5) * h;
-                double w1 = 1 - (x + 0.4) * (x + 0.4) - y * y;
-                double w2 = 0.25 - (x - 0.6) * (x - 0.6) - y * y;
-                double w = w1 + w2 - std::sqrt(w1 * w1 + w2 * w2);
-                if (w1 >= 0)
-                    area1 += h * h;
-                if (w2 >= 0)
-                    area2 += h * h;
-                if (w >= 0)
-                    areaIntersection += h * h;
-            }
-        HFONT font = CreateFont(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                DEFAULT_QUALITY, DEFAULT_PITCH, _T("Arial"));
-        HGDIOBJ oldFont = SelectObject(hdcMem[4], font);
-        SetBkMode(hdcMem[4], OPAQUE);
-        SetBkColor(hdcMem[4], RGB(255, 255, 255));
-        SetTextColor(hdcMem[4], RGB(0, 0, 0));
-        TCHAR text[128];
-        _sntprintf(text, 128, _T("S первого круга: %.6f"), area1);
-        TextOut(hdcMem[4], 12, 12, text, lstrlen(text));
-        _sntprintf(text, 128, _T("S второго круга: %.6f"), area2);
-        TextOut(hdcMem[4], SIZE_X + 12, 38, text, lstrlen(text));
-        _sntprintf(text, 128, _T("S пересечения: %.6f"), areaIntersection);
-        TextOut(hdcMem[4], 140, SIZE_Y - 28, text, lstrlen(text));
-        SelectObject(hdcMem[4], oldFont);
-        DeleteObject(font);
-
-        for (int k = 0; k < 4; ++k)
+        if (layer < 1)
+            layer = 1;
+        if (layer > lastStart)
+            layer = lastStart;
+        if (layer != topLayer)
         {
-            std::string name = std::to_string(k + 1) + ".BMP";
-            SaveHDCToFile(hdcMem[k], 0, SIZE_X, SIZE_Y, name.c_str());
+            topLayer = layer;
+            InvalidateRect(hWnd, nullptr, TRUE);
         }
-        SaveHDCToFile(hdcMem[4], 0, 2 * SIZE_X, SIZE_Y, "intersection.BMP");
-        HDC allDC = CreateCompatibleDC(hdc);
-        HBITMAP allBitmap = CreateCompatibleBitmap(hdc, 3 * SIZE_X, 2 * SIZE_Y);
-        if (allDC && allBitmap)
-        {
-            HGDIOBJ old = SelectObject(allDC, allBitmap);
-            for (int k = 0; k < 4; ++k)
-                BitBlt(allDC, (k % 3) * SIZE_X, (k / 3) * SIZE_Y, SIZE_X, SIZE_Y,
-                       hdcMem[k], 0, 0, SRCCOPY);
-            BitBlt(allDC, SIZE_X, SIZE_Y, 2 * SIZE_X, SIZE_Y, hdcMem[4], 0, 0, SRCCOPY);
-            SaveHDCToFile(allDC, 0, 3 * SIZE_X, 2 * SIZE_Y, "lab2.BMP");
-            SelectObject(allDC, old);
-        }
-        if (allBitmap)
-            DeleteObject(allBitmap);
-        if (allDC)
-            DeleteDC(allDC);
-        ReleaseDC(hWnd, hdc);
         return 0;
     }
+
     case WM_PAINT:
     {
-        PAINTSTRUCT ps;
+        PAINTSTRUCT ps{};
         HDC hdc = BeginPaint(hWnd, &ps);
-        for (int k = 0; k < 4; ++k)
-            BitBlt(hdc, (k % 3) * SIZE_X, (k / 3) * SIZE_Y, SIZE_X, SIZE_Y,
-                   hdcMem[k], 0, 0, SRCCOPY);
-        BitBlt(hdc, SIZE_X, SIZE_Y, 2 * SIZE_X, SIZE_Y, hdcMem[4], 0, 0, SRCCOPY);
+        SetBkMode(hdc, TRANSPARENT);
+        bool loaded = true;
+        for (int row = 0; row < ROW_COUNT; ++row)
+            for (int m = 0; m < IMAGE_COUNT; ++m)
+            {
+                const int x = MARGIN + m * CELL_X;
+                const int y = MARGIN + row * CELL_Y;
+                const std::string path = LayerFileName(topLayer + row, m + 1);
+                if (!LoadBMPToHDC(path, hdc, x, y))
+                    loaded = false;
+                const char *name = path.c_str() + sizeof(OUT_DIR);
+                const int length = static_cast<int>(path.size() - sizeof(OUT_DIR));
+                TextOutA(hdc, x, y + PREVIEW_SIZE + 1, name, length);
+            }
+        const std::wstring status = loaded
+                                        ? L"Слои " + std::to_wstring(topLayer) + L"–" +
+                                              std::to_wstring(topLayer + ROW_COUNT - 1) + L" из " +
+                                              std::to_wstring(SIZE_Z) + L"     <-- -->  PgUp/PgDn"
+                                        : L"Не удалось прочитать все М-образы.";
+        TextOutW(hdc, MARGIN, MARGIN + ROW_COUNT * CELL_Y,
+                 status.c_str(), static_cast<int>(status.size()));
         EndPaint(hWnd, &ps);
         return 0;
     }
+
     case WM_DESTROY:
-        for (int k = 0; k < 5; ++k)
-        {
-            SelectObject(hdcMem[k], hOldBitmap[k]);
-            DeleteObject(hBitmap[k]);
-            DeleteDC(hdcMem[k]);
-        }
         PostQuitMessage(0);
         return 0;
-    default:
-        return DefWindowProc(hWnd, message, wParam, lParam);
     }
+    return DefWindowProc(hWnd, message, wParam, lParam);
 }
